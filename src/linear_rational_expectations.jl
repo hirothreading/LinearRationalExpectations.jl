@@ -154,7 +154,11 @@ function solve_g1!(results, ws::LinearGsSolverWs, options)
     back_r  = 1:n_back
     pur_for = ids.purely_forward
     try
-        solve!(ws, options.generalized_schur.criterium)
+        if Sys.MACHINE ==  "aarch64-apple-darwin"
+            solve!(ws, FastLapackInterface.udip)
+        else
+            solve!(ws, options.generalized_schur.criterium)
+        end
     catch e
         resize!(results.eigenvalues, length(ws.solver_ws.schurws.eigen_values))
         copy!(results.eigenvalues, ws.solver_ws.schurws.eigen_values)
