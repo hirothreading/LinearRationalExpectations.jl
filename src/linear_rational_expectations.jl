@@ -154,7 +154,7 @@ function solve_g1!(results, ws::LinearGsSolverWs, options)
     back_r  = 1:n_back
     pur_for = ids.purely_forward
     try
-        if Sys.MACHINE in ["arm64-apple-darwin", "aarch64-apple-darwin"]
+        if Sys.ARCH === :aarch64 && Sys.isapple()
             solve!(ws, FastLapackInterface.udip)
         else
             solve!(ws, options.generalized_schur.criterium)
