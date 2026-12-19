@@ -100,15 +100,18 @@ end
         @test Σ ≈ A * Σ * A' + B
     end
 
-    # variable 1 is a random walk; variables 2 and 3 are stationary and don't depend on it
-    local A = [1.0 0.0 0.0; 0.0 0.5 0.1; 0.0 0.0 0.3]
+    # variable 3 is a random walk; variables 1 and 2 are stationary (complex pair 0.4 ± 0.1i)
+    # and don't depend on it. Without reordering, LAPACK leaves the unit root last for this
+    # matrix, so these tests fail unless the Schur form is reordered (unit root first).
+    local A = [0.5 0.1 0.0; -0.2 0.3 0.0; 0.0 0.0 1.0]
     local B = [1.0 0.2 0.0; 0.2 1.0 0.3; 0.0 0.3 1.0]
     local ws = LyapdWs(3)
     Σ = similar(A)
     extended_lyapd!(Σ, A, B, ws)
-    @test !is_stationary(ws)
+    @test ws.dgees_ws.sdim[] == 1                 # one eigenvalue selected
     @test ws.AA[1, 1] ≈ 1.0                       # unit root ordered first
-    @test all(isnan, Σ[1, :]) && all(isnan, Σ[:, 1])
-    As = A[2:3, 2:3]
-    @test vec(Σ[2:3, 2:3]) ≈ (I(4) - kron(As, As)) \ vec(B[2:3, 2:3])
+    @test !is_stationary(ws)
+    @test all(isnan, Σ[3, :]) && all(isnan, Σ[:, 3])
+    As = A[1:2, 1:2]
+    @test vec(Σ[1:2, 1:2]) ≈ (I(4) - kron(As, As)) \ vec(B[1:2, 1:2])
 end
