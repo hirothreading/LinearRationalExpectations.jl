@@ -99,6 +99,11 @@ end
 
 """
     function lyapd(Σ, A, B, ws) solves equation Σ - A*Σ*A' = B
+
+The real Schur form of `A` is ordered so that eigenvalues with modulus^2 >= 1 - 1e-6
+(unit roots and explosive roots) come first. The ordering uses FastLapackInterface's preset
+`ed` (exterior of disk) selection, not a Julia closure: closures can't be passed to LAPACK as
+C callbacks on aarch64, so FastLapackInterface refuses them there.
 """
 function extended_lyapd!(Σ::StridedMatrix{Float64},
                          A::StridedMatrix{Float64},
@@ -106,7 +111,7 @@ function extended_lyapd!(Σ::StridedMatrix{Float64},
                          ws::LyapdWs)
     n = size(A, 1)
     copy!(ws.AA, A)
-    factorize!(ws.dgees_ws, 'V', ws.AA, select = (wr, wi) -> wr^2 + wi^2 > 1-1e-6)
+    factorize!(ws.dgees_ws, 'V', ws.AA, select = FastLapackInterface.ed, criterium = 1 - 1e-6)
     mul!(ws.temp1, transpose(ws.dgees_ws.vs), B)
     mul!(ws.BB, ws.temp1, ws.dgees_ws.vs)
 

@@ -1,3 +1,9 @@
+0.5.8-DEV (fork: hirothreading/LinearRationalExpectations.jl)
+=====
+- extended_lyapd!: order the Schur form with FastLapackInterface's preset `ed` selection
+  instead of a closure, so it works on aarch64 (Apple silicon). Requires FastLapackInterface >= 2.0.4.
+- add tests that actually call extended_lyapd! (stable and unit-root cases)
+
 0.5.7
 =====
 - adding support for purely backward linear models

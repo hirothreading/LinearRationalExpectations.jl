@@ -80,3 +80,35 @@ for i = 1:100
     extended_lyapd!(Σ, AA, BB, ws)
     @test Σ[m + 1 .+ (1:n), m + 1 .+ (1:n)] ≈ X
 end
+
+# The loops above rarely or never reach extended_lyapd! (random 5x5 matrices are almost
+# never stable, and det(AA) is always 0 in the unit-root loop). These cases call it for
+# certain, and also check that it runs on aarch64 (no closure passed to gees!).
+@testset "extended_lyapd! (stable and unit root)" begin
+    Random.seed!(20261219)
+    for i = 1:50
+        local n = 6
+        local A = randn(n, n)
+        A ./= 1.1 * maximum(abs.(eigvals(A)))    # spectral radius 1/1.1
+        X1 = randn(n, n)
+        local B = X1' * X1
+        local ws = LyapdWs(n)
+        Σ = similar(A)
+        extended_lyapd!(Σ, A, B, ws)
+        @test is_stationary(ws)
+        @test vec(Σ) ≈ (I(n^2) - kron(A, A)) \ vec(B)
+        @test Σ ≈ A * Σ * A' + B
+    end
+
+    # variable 1 is a random walk; variables 2 and 3 are stationary and don't depend on it
+    local A = [1.0 0.0 0.0; 0.0 0.5 0.1; 0.0 0.0 0.3]
+    local B = [1.0 0.2 0.0; 0.2 1.0 0.3; 0.0 0.3 1.0]
+    local ws = LyapdWs(3)
+    Σ = similar(A)
+    extended_lyapd!(Σ, A, B, ws)
+    @test !is_stationary(ws)
+    @test ws.AA[1, 1] ≈ 1.0                       # unit root ordered first
+    @test all(isnan, Σ[1, :]) && all(isnan, Σ[:, 1])
+    As = A[2:3, 2:3]
+    @test vec(Σ[2:3, 2:3]) ≈ (I(4) - kron(As, As)) \ vec(B[2:3, 2:3])
+end
