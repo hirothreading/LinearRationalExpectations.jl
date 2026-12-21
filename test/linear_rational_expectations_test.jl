@@ -55,16 +55,22 @@ FQ = LinearAlgebra.qr(jacobian_orig[:, [12, 14]])
 @test jacobian ≈ transpose(FQ.Q)*jacobian_orig
 
 LRE.copy_jacobian!(ws.solver_ws, jacobian)
-@test ws.solver_ws.d[1:8, 1] == zeros(8)
-@test ws.solver_ws.d[1:8, 2:10]  == jacobian[3:end, [8, 10, 11, 13, 15, 16, 17, 18, 19]]
-@test ws.solver_ws.e[1:8, 1:8]  == -jacobian[3:end, [1, 2, 3, 4, 5, 6, 7, 9]]
+# the layout of dyn_first_order_solver.m (MATLAB Dynare 7.2): states [1, 4, 6 (purely backward), 7, 9 (both)],
+# forward block [7, 9 (both), 2, 3, 5 (purely forward)]; the current values of 7 and 9 are in E
+@test ws.ids.backward_pencil == [1, 2, 3, 4, 5]
+@test ws.ids.forward_pencil == [4, 5, 1, 2, 3]
+@test ws.solver_ws.d[1:8, [1, 4, 5]] == zeros(8, 3)
+@test ws.solver_ws.d[1:8, [2, 3]] == jacobian[3:end, [8, 10]]
+@test ws.solver_ws.d[1:8, 6:10]  == jacobian[3:end, [18, 19, 15, 16, 17]]
+@test ws.solver_ws.e[1:8, 1:5]  == -jacobian[3:end, 1:5]
+@test ws.solver_ws.e[1:8, 6:10]  == -jacobian[3:end, [11, 13, 6, 7, 9]]
 
 targetD = zeros(2, 10)
 targetD[1, 4] = 1.0
 targetD[2, 5] = 1.0
 targetE = zeros(2, 10)
-targetE[1, 9] = 1.0
-targetE[2, 10] = 1.0
+targetE[1, 6] = 1.0
+targetE[2, 7] = 1.0
 @test ws.solver_ws.d[9:10,:] == targetD
 @test ws.solver_ws.e[9:10,:] == targetE
 
@@ -85,14 +91,14 @@ for i = back_r
     end
     for j = 1:(n_forward(ws.ids) - n_both(ws.ids))
         results.g1[ws.ids.purely_forward[j], i] =
-            solver_ws.solver_ws.g2[ws.ids.E_columns.E[n_back + j] - n_back, i]
+            solver_ws.solver_ws.g2[n_both(ws.ids) + j, i]
     end
 end
 
 n_stat = n_static(ws.ids)
 LinearRationalExpectations.add_static!(results, jacobian, ws)
 @test ws.b11[:, 2:8] ≈ jacobian[1:n_stat, [6, 7, 8, 9, 10, 11, 13]]
-@test results.g1[ws.ids.forward, back_r] ≈ solver_ws.solver_ws.g2
+@test results.g1[ws.ids.forward[ws.ids.forward_pencil], back_r] ≈ solver_ws.solver_ws.g2
 @test results.g1[ws.ids.backward, back_r] ≈ solver_ws.solver_ws.g1
 b10 = jacobian[1:n_stat, [12, 14]]
 @test ws.b10 ≈ b10
@@ -146,18 +152,17 @@ first_order_solver!(results, jacobian, options, ws)
 A2 = jacobian[:, 15:19]
 A1 = jacobian[:, 6:14]
 A0 = jacobian[:, 1:5]
-@test A2[3:10,:] ≈ d_orig[1:8, 6:10]
-@test A1[3:10, [3, 5, 6, 8]] ≈ d_orig[1:8, 2:5]
-@test A1[3:10, [1, 2, 4]] ≈ -e_orig[1:8, 6:8]
+@test A2[3:10, [4, 5, 1, 2, 3]] ≈ d_orig[1:8, 6:10]
+@test A1[3:10, [3, 5]] ≈ d_orig[1:8, 2:3]
+@test A1[3:10, [6, 8, 1, 2, 4]] ≈ -e_orig[1:8, 6:10]
 @test A0[3:10, :] ≈ -e_orig[1:8, 1:5]
-@test d_orig[1:8, 1] ≈ zeros(8, 1)
-@test e_orig[1:8, 9:10] ≈ zeros(8, 2)
-@test results.g1[ws.ids.forward, back_r] ≈ solver_ws.solver_ws.g2
+@test d_orig[1:8, [1, 4, 5]] ≈ zeros(8, 3)
+@test results.g1[ws.ids.forward[ws.ids.forward_pencil], back_r] ≈ solver_ws.solver_ws.g2
 @test results.g1[ws.ids.backward, back_r] ≈ solver_ws.solver_ws.g1
 g1_1 = results.g1_1
 g1_2 = results.g1_2
 gg = g1_1[ws.ids.forward, :]
-@test gg ≈ solver_ws.solver_ws.g2
+@test gg[ws.ids.forward_pencil, :] ≈ solver_ws.solver_ws.g2
 A2 = jacobian_orig[:, 15:19]
 A1 = jacobian_orig[:, 6:14]
 A0 = jacobian_orig[:, 1:5]

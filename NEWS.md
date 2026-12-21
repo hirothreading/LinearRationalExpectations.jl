@@ -1,3 +1,15 @@
+0.5.10-DEV (fork: hirothreading/LinearRationalExpectations.jl)
+=====
+- generalized Schur solver: the pencil D x_{t+1} = E x_t is laid out as in MATLAB Dynare 7.2's
+  dyn_first_order_solver.m (state variables: purely backward, then both backward and forward;
+  forward variables: both, then purely forward; the current value of a variable that is both
+  backward and forward goes to E, not D): with the same Jacobian, D and E are MATLAB's to rounding
+  (rows from the QR decomposition of the static columns included), so are the well-determined
+  generalized eigenvalue pairs (alpha, beta); pairs at the rounding level of a numerically singular
+  pencil still depend on the LAPACK. The solution is unchanged up to rounding. New fields
+  `Indices.backward_pencil`, `Indices.forward_pencil`. Test against a pencil written by MATLAB
+  (test/models/pencil_layout).
+
 0.5.9-DEV (fork: hirothreading/LinearRationalExpectations.jl)
 =====
 - generalized Schur solver: a real generalized eigenvalue alpha/beta with abs(alpha) and abs(beta)

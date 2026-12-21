@@ -31,7 +31,13 @@ struct Indices
     E_columns::NamedTuple{(:E, :jacobian), NTuple{2, Vector{Int}}}
     UD_columns::Vector{Int}
     UE_columns::Vector{Int}
-    
+
+    # order of the variables in the pencil (MATLAB Dynare's order_var): the state block holds
+    # backward[backward_pencil] (purely backward variables, then those that are also forward),
+    # the forward block forward[forward_pencil] (variables that are also backward, then purely
+    # forward variables)
+    backward_pencil::Vector{Int}
+    forward_pencil::Vector{Int}
 end
 
 function Indices(n_exogenous::Int, forward::Vector{Int}, current::Vector{Int}, backward::Vector{Int}, static::Vector{Int})
@@ -54,22 +60,37 @@ function Indices(n_exogenous::Int, forward::Vector{Int}, current::Vector{Int}, b
     current_in_dynamic_jacobian = n_backward .+ findall(in(dynamic), current)
     current_in_static_jacobian  = n_backward .+ [findfirst(isequal(x), current) for x in static]
 
-    # derivatives of current values of variables that are both
-    # forward and backward are included in the D matrix
-    k1 = findall(in(current), backward)
-    k2a = findall(in(purely_forward), forward)
-    k2b = findall(in(purely_forward), current)
+    # The pencil D x_{t+1} = E x_t of the generalized Schur solver is laid out as in
+    # dyn_first_order_solver.m (MATLAB Dynare 7.2): x_t = [y_{t-1} of the state variables;
+    # y_t of the forward variables], the state variables in the order of MATLAB's order_var
+    # (purely backward, then both backward and forward), the forward variables too (both, then
+    # purely forward). D holds the current values of the purely backward variables and the leads;
+    # E the lags and the current values of the forward variables (for a variable that is both
+    # backward and forward, its current value is in E only); one row per variable that is both
+    # links its two copies: D[k, state copy] = E[k, forward copy] = 1.
+    purely_backward_pencil = findall(!in(forward), backward)
+    both_in_backward = findall(in(forward), backward)
+    backward_pencil = [purely_backward_pencil; both_in_backward]
+    # the same variables, in the same order, in the forward block
+    both_in_forward = [findfirst(==(backward[k]), forward) for k in both_in_backward]
+    forward_pencil = [both_in_forward; findall(!in(backward), forward)]
+    n_purely_backward = length(purely_backward_pencil)
 
-    D_columns = (D        = [k1; n_backward .+ (1:n_forward)],
-                 jacobian = [n_backward .+ findall(in(backward), current);
-                             n_backward + n_current .+ (1:n_forward)])
+    # purely backward variables with a current value: position in the pencil, column in the Jacobian
+    kd = findall(k -> backward[k] in current, purely_backward_pencil)
+    D_columns = (D        = [kd; n_backward .+ (1:n_forward)],
+                 jacobian = [n_backward .+ [findfirst(==(backward[purely_backward_pencil[k]]), current) for k in kd];
+                             n_backward + n_current .+ forward_pencil])
 
-    E_columns = (E        = [1:n_backward; n_backward .+ k2a],
-                 jacobian = [1:n_backward; n_backward .+ k2b])
-    
-    UD_columns = findall(in(forward), backward)
-    UE_columns = n_backward .+ findall(in(backward), forward)
-    
+    # forward variables with a current value
+    ke = findall(k -> forward[k] in current, forward_pencil)
+    E_columns = (E        = [1:n_backward; n_backward .+ ke],
+                 jacobian = [backward_pencil;
+                             n_backward .+ [findfirst(==(forward[forward_pencil[k]]), current) for k in ke]])
+
+    UD_columns = n_purely_backward .+ (1:length(both_in_backward))
+    UE_columns = n_backward .+ (1:length(both_in_forward))
+
     return Indices(
         current,
         forward,
@@ -95,6 +116,8 @@ function Indices(n_exogenous::Int, forward::Vector{Int}, current::Vector{Int}, b
         E_columns,
         UD_columns,
         UE_columns,
+        backward_pencil,
+        forward_pencil,
     )
 end
 
@@ -219,9 +242,15 @@ function solve_g1!(results, ws::LinearGsSolverWs, options)
     copy_eigenvalues!(results, ws)
     check_zero_eigenvalues(ws.solver_ws.schurws, zero_threshold)
 
-    results.gs1                 .= ws.solver_ws.g1
-    results.g1[back, back_r]    .= ws.solver_ws.g1[back_r, back_r]
-    results.g1[pur_for, back_r] .= ws.solver_ws.g2[ids.E_columns.E[n_back .+ (1:(n_forward(ids) - n_both(ids)))] .- n_back, :]
+    # back to the order of ids.backward: the state variable in position i of the pencil is
+    # back[bp[i]], and the purely forward variables follow the variables that are both in the
+    # forward block
+    bp = ids.backward_pencil
+    @views begin
+        results.gs1[bp, bp]               .= ws.solver_ws.g1
+        results.g1[back[bp], bp]          .= ws.solver_ws.g1
+        results.g1[pur_for, bp]           .= ws.solver_ws.g2[n_both(ids) .+ (1:length(pur_for)), :]
+    end
 
     return results.g1, results.gs1
 end
