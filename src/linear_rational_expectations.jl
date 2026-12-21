@@ -147,26 +147,82 @@ end
 
 solve!(ws::LinearGsSolverWs, crit) = gs_solver!(ws.solver_ws, ws.d, ws.e, n_backward(ws.ids), crit)
 
+"""
+    QZZeroEigenvalueException(alpha, beta, threshold)
+
+Raised by [`first_order_solver!`](@ref) (generalized Schur algorithm) when one real generalized
+eigenvalue `alpha/beta` of the pencil is close to 0/0: `abs(alpha) <= threshold` and
+`abs(beta) <= threshold`, where `threshold` is `GeneralizedSchurOptions.zero_threshold`. The
+pencil is then numerically singular and the model has no unique solution (an infinity of
+solutions). The test is made before the Blanchard-Kahn conditions are checked, so it takes
+precedence over [`UnstableSystemException`](@ref) and [`UndeterminateSystemException`](@ref).
+This is the test of the `mjdgges` MEX of MATLAB Dynare (`info = -30`, which
+`dyn_first_order_solver.m` reports as error code 7). Complex pairs are not tested, as in `mjdgges`
+(Dynare 7.2, checked by experiment).
+"""
+struct QZZeroEigenvalueException <: Exception
+    alpha::Float64
+    beta::Float64
+    threshold::Float64
+end
+
+Base.showerror(io::IO, e::QZZeroEigenvalueException) =
+    print(io, "QZZeroEigenvalueException: one of the generalized eigenvalues is close to 0/0 ",
+          "(alpha = ", e.alpha, ", beta = ", e.beta, ": both at most ", e.threshold,
+          " in absolute value), the model has an infinity of solutions. If you believe that ",
+          "the model has a unique solution, try a smaller zero threshold.")
+
+"""
+    check_zero_eigenvalues(alphar, alphai, beta, threshold)
+
+Throws a [`QZZeroEigenvalueException`](@ref) for the first real generalized eigenvalue
+(`alphai[i] == 0`) with `abs(alphar[i]) <= threshold` and `abs(beta[i]) <= threshold`. A negative
+`threshold` disables the test.
+"""
+function check_zero_eigenvalues(alphar::AbstractVector{<:Real}, alphai::AbstractVector{<:Real},
+                                beta::AbstractVector{<:Real}, threshold::Real)
+    @inbounds for i in eachindex(alphar, alphai, beta)
+        if alphai[i] == 0 && abs(alphar[i]) <= threshold && abs(beta[i]) <= threshold
+            throw(QZZeroEigenvalueException(alphar[i], beta[i], threshold))
+        end
+    end
+    return nothing
+end
+
+check_zero_eigenvalues(schurws::GeneralizedSchurWs, threshold::Real) =
+    check_zero_eigenvalues(schurws.αr, schurws.αi, schurws.β, threshold)
+
+function copy_eigenvalues!(results, ws::LinearGsSolverWs)
+    resize!(results.eigenvalues, length(ws.solver_ws.schurws.eigen_values))
+    copy!(results.eigenvalues, ws.solver_ws.schurws.eigen_values)
+    return results.eigenvalues
+end
+
 function solve_g1!(results, ws::LinearGsSolverWs, options)
     ids = ws.ids
     back    = ids.backward
     n_back  = n_backward(ids)
     back_r  = 1:n_back
     pur_for = ids.purely_forward
+    zero_threshold = options.generalized_schur.zero_threshold
     try
         solve!(ws, options.generalized_schur.criterium)
     catch e
-        resize!(results.eigenvalues, length(ws.solver_ws.schurws.eigen_values))
-        copy!(results.eigenvalues, ws.solver_ws.schurws.eigen_values)
+        copy_eigenvalues!(results, ws)
+        # an eigenvalue close to 0/0 is reported before the Blanchard-Kahn conditions; other
+        # failures (LAPACK errors) are not tested
+        if e isa UnstableSystemException || e isa UndeterminateSystemException
+            check_zero_eigenvalues(ws.solver_ws.schurws, zero_threshold)
+        end
         rethrow(e)
     end
+    copy_eigenvalues!(results, ws)
+    check_zero_eigenvalues(ws.solver_ws.schurws, zero_threshold)
 
     results.gs1                 .= ws.solver_ws.g1
     results.g1[back, back_r]    .= ws.solver_ws.g1[back_r, back_r]
     results.g1[pur_for, back_r] .= ws.solver_ws.g2[ids.E_columns.E[n_back .+ (1:(n_forward(ids) - n_both(ids)))] .- n_back, :]
 
-    resize!(results.eigenvalues, length(ws.solver_ws.schurws.eigen_values))
-    results.eigenvalues .= ws.solver_ws.schurws.eigen_values
     return results.g1, results.gs1
 end
 
@@ -297,6 +353,10 @@ end
 Base.@kwdef struct GeneralizedSchurOptions
     # Near unit roots are considered stable roots
     criterium::Float64 = 1.0 + 1e-6
+    # a real generalized eigenvalue alpha/beta with abs(alpha) <= zero_threshold and
+    # abs(beta) <= zero_threshold is close to 0/0: QZZeroEigenvalueException (MATLAB Dynare's
+    # qz_zero_threshold, default 1e-6); a negative value disables the test
+    zero_threshold::Float64 = 1e-6
 end
 
 Base.@kwdef struct LinearRationalExpectationsOptions

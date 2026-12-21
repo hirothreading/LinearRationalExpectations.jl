@@ -1,3 +1,10 @@
+0.5.9-DEV (fork: hirothreading/LinearRationalExpectations.jl)
+=====
+- generalized Schur solver: a real generalized eigenvalue alpha/beta with abs(alpha) and abs(beta)
+  both at most `GeneralizedSchurOptions.zero_threshold` (default 1e-6, MATLAB Dynare's
+  `qz_zero_threshold`) raises `QZZeroEigenvalueException` (MATLAB Dynare: error code 7), before the
+  Blanchard-Kahn conditions are checked; a negative threshold disables the test
+
 0.5.8-DEV (fork: hirothreading/LinearRationalExpectations.jl)
 =====
 - extended_lyapd!: order the Schur form with FastLapackInterface's preset `ed` selection
