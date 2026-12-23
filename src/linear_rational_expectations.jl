@@ -168,7 +168,11 @@ function copy_jacobian!(ws::LinearGsSolverWs,
     return ws.d, ws.e
 end
 
-solve!(ws::LinearGsSolverWs, crit) = gs_solver!(ws.solver_ws, ws.d, ws.e, n_backward(ws.ids), crit)
+# `crit` is the stability radius (MATLAB Dynare's options_.qz_criterium, default 1 + 1e-6): an
+# eigenvalue is stable when its modulus is below `crit`, as in MATLAB Dynare's mjdgges. gs_solver!
+# selects with FastLapackInterface's `id`, which tests the squared modulus (alphar^2 + alphai^2 <
+# criterium * beta^2), so it gets `crit^2`; with `crit` itself the radius was sqrt(crit), 1 + 5e-7.
+solve!(ws::LinearGsSolverWs, crit) = gs_solver!(ws.solver_ws, ws.d, ws.e, n_backward(ws.ids), crit^2)
 
 """
     QZZeroEigenvalueException(alpha, beta, threshold)
