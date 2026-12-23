@@ -115,3 +115,64 @@ end
     As = A[1:2, 1:2]
     @test vec(Σ[1:2, 1:2]) ≈ (I(4) - kron(As, As)) \ vec(B[1:2, 1:2])
 end
+
+# lyapunov_symm! (MATLAB Dynare 7.2's lyapunov_symm.m): the unit roots (modulus above the threshold) are
+# dropped, Σ = U2 X22 U2' is finite; extended_lyapd_core! with the ordering's count of unit roots
+@testset "lyapunov_symm! (MATLAB's lyapunov_symm)" begin
+    Random.seed!(20261223)
+    # stationary: the same as extended_lyapd!
+    for i = 1:20
+        local n = 5
+        local A = randn(n, n)
+        A ./= 1.2 * maximum(abs.(eigvals(A)))
+        X1 = randn(n, n)
+        local B = X1' * X1
+        local ws = LyapdWs(n)
+        Σ = similar(A)
+        @test lyapunov_symm!(Σ, A, B, ws) == 0
+        @test vec(Σ) ≈ (I(n^2) - kron(A, A)) \ vec(B)
+        @test size(unit_root_schur_vectors(ws, 0)) == (n, 0)
+    end
+    # a random walk, a root at -1, a complex pair on the unit circle, a root at 1 - 7.5e-7
+    θ = pi / 3
+    for (name, U) in (("1", fill(1.0, 1, 1)), ("-1", fill(-1.0, 1, 1)), ("1 - 7.5e-7", fill(1 - 7.5e-7, 1, 1)),
+                      ("exp(±iπ/3)", [cos(θ) sin(θ); -sin(θ) cos(θ)]))
+        k = size(U, 1)
+        S = [0.5 0.2 0.0; -0.1 0.4 0.1; 0.0 0.0 -0.3]       # stationary block
+        T = [U randn(k, 3); zeros(3, k) S]
+        Q = Matrix(qr(randn(k + 3, k + 3)).Q)
+        local A = Q * T * Q'
+        X1 = randn(k + 3, k + 3)
+        local B = X1' * X1
+        local ws = LyapdWs(k + 3)
+        Σ = similar(A)
+        @test lyapunov_symm!(Σ, A, B, ws) == k
+        u = Matrix(unit_root_schur_vectors(ws, k))
+        @test u * u' ≈ Q[:, 1:k] * Q[:, 1:k]'                   # the unit-root invariant subspace
+        U2 = ws.dgees_ws.vs[:, k + 1:end]
+        T22 = U2' * A * U2
+        X22 = reshape((I(9) - kron(T22, T22)) \ vec(U2' * B * U2), 3, 3)
+        @test Σ ≈ U2 * X22 * U2'
+        @test all(isfinite, Σ)
+        # extended_lyapd! (radius sqrt(1 - 1e-6) = 1 - 5e-7): the trends are the roots the ordering
+        # selected (a root at -1 used to reach the row solver: a singular system)
+        Σe = similar(A)
+        extended_lyapd!(Σe, A, B, ws)
+        @test count(ws.nonstationary_trends) == (name == "1 - 7.5e-7" ? 0 : k)
+        keep = .!ws.nonstationary_variables
+        @test all(isfinite, Σe[keep, keep])
+    end
+    # the threshold is a modulus: 1 - 7.5e-7 is stationary for 1 - 5e-7, a unit root for 1 - 1e-6
+    local A = [1 - 7.5e-7 0.1; 0.0 0.5]
+    local B = [1.0 0.0; 0.0 1.0]
+    local ws = LyapdWs(2)
+    Σ = similar(A)
+    @test lyapunov_symm!(Σ, A, B, ws; unit_root_threshold = 1 - 1e-6) == 1
+    @test lyapunov_symm!(Σ, A, B, ws; unit_root_threshold = 1 - 5e-7) == 0
+    @test vec(Σ) ≈ (I(4) - kron(A, A)) \ vec(B)
+    # MATLAB's scalar case: B/(1 - A^2), no unit-root test
+    local ws = LyapdWs(1)
+    Σ = zeros(1, 1)
+    @test lyapunov_symm!(Σ, fill(0.5, 1, 1), fill(3.0, 1, 1), ws) == 0 && Σ[1, 1] ≈ 4.0
+    @test lyapunov_symm!(Σ, fill(1.0, 1, 1), fill(3.0, 1, 1), ws) == 0 && Σ[1, 1] == Inf
+end

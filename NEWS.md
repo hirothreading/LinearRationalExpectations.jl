@@ -1,5 +1,14 @@
 0.5.10-DEV (fork: hirothreading/LinearRationalExpectations.jl)
 =====
+- new `lyapunov_symm!(Σ, A, B, ws; unit_root_threshold, complex_threshold)`, a port of MATLAB Dynare
+  7.2's matrix_solver/lyapunov_symm.m (method 0): the eigenvalues of modulus above
+  `unit_root_threshold` (MATLAB: `2 - qz_criterium`) are dropped and the finite `U2*X22*U2'` is
+  returned (no NaN); a 1 x 1 `A` gives `B/(1 - A^2)`; `unit_root_schur_vectors(ws, k)` gives the Schur
+  vectors of the unit roots. `extended_lyapd!` (unchanged radius: squared modulus >= `criterium`,
+  default 1 - 1e-6, now a keyword) takes its trends from the ordering (`sdim`) instead of testing the
+  diagonal again: a root at -1 or between the two radii, or a complex pair near the unit circle, was
+  ordered one way and solved the other. `extended_lyapd_core!` has an optional count of leading trends
+  and a `complex_threshold` keyword (defaults: the old behaviour).
 - generalized Schur solver: the pencil D x_{t+1} = E x_t is laid out as in MATLAB Dynare 7.2's
   dyn_first_order_solver.m (state variables: purely backward, then both backward and forward;
   forward variables: both, then purely forward; the current value of a variable that is both
