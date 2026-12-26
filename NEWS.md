@@ -5,8 +5,9 @@
   are at least two of them; `gges` works on the rest and the solution of the whole is completed from its Schur vectors.
   Same solution to rounding, faster (Smets and Wouters (2007), a pencil of 32 with 9 such rows: 0.20 to 0.12 ms). The
   eigenvalues are still all in `results.eigenvalues`: those taken out first (all stable), then the others, stable ones first.
-  Any other outcome than a clear success (Blanchard-Kahn failure, LAPACK error, a possible eigenvalue 0/0, a solution
-  near a failure of the rank condition) is left to the whole pencil, so the exceptions and the eigenvalues stored with
+  Any other outcome than a clear success (Blanchard-Kahn failure, LAPACK error, a possible eigenvalue 0/0, an
+  ill-conditioned solution: norm of the forward variables' coefficients above 200, or three or more eigenvalues
+  within 1e-3 of the stability radius) is left to the whole pencil, so the exceptions and the eigenvalues stored with
   them are unchanged. `GeneralizedSchurOptions(deflation = false)` always solves the whole pencil: needed by a caller that
   reads the Schur vectors in the workspace. Its default is `DEFLATION[]`, `false` if the environment variable
   `LRE_DEFLATION` is `0` when the package is loaded.

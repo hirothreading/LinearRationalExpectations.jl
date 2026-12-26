@@ -14,9 +14,16 @@
 
 # fewest rows for which the pencil is deflated: the left Schur vectors and M cost more than a single row saves
 const MIN_DEFLATED = 2
-# largest forward-looking coefficient accepted from a deflated solution: the norm of the inverse of the Z22 block of the
-# Schur vectors is sqrt(1 + norm(g2)^2), and near a failure of the rank condition the whole pencil decides
-const MAX_DEFLATED_G2 = 1e6
+# largest Frobenius norm of g2 (the forward variables' coefficients on the states) accepted from a deflated solution. The
+# norm of the inverse of the Z22 block of the orthogonal matrix of Schur vectors is sqrt(1 + opnorm(g2)^2), and the
+# rounding errors of gges, of the order of eps, reach the solution multiplied by up to its square: with a large g2 the deflated
+# and the whole pencil give two solutions that differ by more than rounding, neither of them the better one. Up to this
+# norm the two differ by at most about 1e-10 of the largest coefficient (445 000 random models, 6 of them above 1e-11; the
+# largest difference grows as the square of the norm); above it the whole pencil decides
+const MAX_DEFLATED_NORM_G2 = 200.0
+# with three or more eigenvalues this close to the stability radius the decomposition of the whole pencil may move one of them
+# across it (by 5e-5 in random models with seven coupled processes), and its Blanchard-Kahn verdict stands
+const CLUSTER_DISTANCE = 1e-3
 
 mutable struct DeflatedGsWs
     n::Int                       # order of the pencil
@@ -271,6 +278,18 @@ function solve_unstable!(m::Matrix{Float64}, s::Matrix{Float64}, t::Matrix{Float
     return m
 end
 
+# whether three or more eigenvalues, of the `nd` rows taken out and of the rest, are within CLUSTER_DISTANCE of the radius
+function clustered_eigenvalues(ws::DeflatedGsWs, nd::Int, crit::Float64)
+    count = 0
+    @inbounds for i in 1:nd
+        count += abs(crit - abs(ws.a1[i, i])) < CLUSTER_DISTANCE
+    end
+    for l in ws.schurws.eigen_values
+        count += abs(crit - abs(l)) < CLUSTER_DISTANCE
+    end
+    return count >= 3
+end
+
 """
     deflated_gs_solver!(ws::DeflatedGsWs, g1, g2, eigenvalues, d, e, crit, zero_threshold) -> Bool
 
@@ -281,9 +300,10 @@ the rows taken out (all stable) in the order of removal, then LAPACK's for the r
 
 Returns `false`, with nothing of `g1`, `g2` and `eigenvalues` to be used, when there is nothing to gain (fewer than
 `MIN_DEFLATED` such rows) and whenever the outcome is anything but a clear success: a Blanchard-Kahn failure, an error of
-LAPACK, a pencil in which an eigenvalue could be close to 0/0 ([`excludes_zero_eigenvalue`](@ref)), a solution near a
-failure of the rank condition. The caller then solves the whole pencil, whose exceptions, eigenvalues and Schur vectors
-are the ones reported.
+LAPACK, a cluster of eigenvalues at the stability radius (`clustered_eigenvalues`), a pencil in which an eigenvalue could
+be close to 0/0 ([`excludes_zero_eigenvalue`](@ref)), an ill-conditioned solution (norm of `g2` above
+`MAX_DEFLATED_NORM_G2`; a failure of the rank condition is the extreme case). The caller then solves the whole pencil, whose
+exceptions, eigenvalues and Schur vectors are the ones reported.
 """
 function deflated_gs_solver!(ws::DeflatedGsWs, g1::Matrix{Float64}, g2::Matrix{Float64},
                              eigenvalues::Vector{ComplexF64}, d::Matrix{Float64}, e::Matrix{Float64},
@@ -337,6 +357,7 @@ function deflated_gs_solver!(ws::DeflatedGsWs, g1::Matrix{Float64}, g2::Matrix{F
         return false
     end
     schurws.sdim[] == ns || return false
+    clustered_eigenvalues(ws, nd, crit) && return false
     excludes_zero_eigenvalue(ws, d, e, zero_threshold) || return false
     z = schurws.vsr
     st = 1:ns
@@ -353,9 +374,7 @@ function deflated_gs_solver!(ws::DeflatedGsWs, g1::Matrix{Float64}, g2::Matrix{F
         f, ipiv, info = factorize!(ws.luws2, z[un, un])
         info == 0 || return false
         ldiv!(LU(f, ipiv, info)', g2t)
-        @inbounds for x in g2t
-            abs(x) <= MAX_DEFLATED_G2 || return false     # (NaN too)
-        end
+        sum(abs2, g2t) <= MAX_DEFLATED_NORM_G2^2 || return false     # (NaN too)
         # w' = Z11 / T11, v' = S11 / Z11, g22 = w'v'
         w, v = ws.w, ws.v
         transpose!(w, z[st, st])
