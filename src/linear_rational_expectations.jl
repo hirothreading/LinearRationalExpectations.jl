@@ -5,6 +5,8 @@ using PolynomialMatrixEquations
 
 using LinearAlgebra.BLAS
 
+include("deflation.jl")
+
 struct Indices
     current        ::Vector{Int}
     forward        ::Vector{Int}
@@ -135,6 +137,9 @@ mutable struct LinearGsSolverWs
     ids::Indices
     d::Matrix{Float64}
     e::Matrix{Float64}
+    # deflated pencil; after a solution with `deflated.active` true, `solver_ws` holds g1 and g2 only: its
+    # `schurws` belongs to an earlier solution of the whole pencil, if any (GeneralizedSchurOptions.deflation)
+    deflated::DeflatedGsWs
 end
 function LinearGsSolverWs(ids::Indices)
     n_back = n_backward(ids)
@@ -142,7 +147,7 @@ function LinearGsSolverWs(ids::Indices)
     d = zeros(de_order, de_order)
     e = similar(d)
     solver_ws = GsSolverWs(d, n_back)
-    return LinearGsSolverWs(solver_ws, ids, d, e)
+    return LinearGsSolverWs(solver_ws, ids, d, e, DeflatedGsWs(de_order, n_back))
 end
 
 function copy_jacobian!(ws::LinearGsSolverWs,
@@ -232,19 +237,26 @@ function solve_g1!(results, ws::LinearGsSolverWs, options)
     back_r  = 1:n_back
     pur_for = ids.purely_forward
     zero_threshold = options.generalized_schur.zero_threshold
-    try
-        solve!(ws, options.generalized_schur.criterium)
-    catch e
-        copy_eigenvalues!(results, ws)
-        # an eigenvalue close to 0/0 is reported before the Blanchard-Kahn conditions; other
-        # failures (LAPACK errors) are not tested
-        if e isa UnstableSystemException || e isa UndeterminateSystemException
-            check_zero_eigenvalues(ws.solver_ws.schurws, zero_threshold)
+    criterium = options.generalized_schur.criterium
+    ws.deflated.active = false
+    if !(options.generalized_schur.deflation &&
+         deflated_gs_solver!(ws.deflated, ws.solver_ws.g1, ws.solver_ws.g2, results.eigenvalues, ws.d, ws.e,
+                             criterium, zero_threshold))
+        # the whole pencil
+        try
+            solve!(ws, criterium)
+        catch e
+            copy_eigenvalues!(results, ws)
+            # an eigenvalue close to 0/0 is reported before the Blanchard-Kahn conditions; other
+            # failures (LAPACK errors) are not tested
+            if e isa UnstableSystemException || e isa UndeterminateSystemException
+                check_zero_eigenvalues(ws.solver_ws.schurws, zero_threshold)
+            end
+            rethrow(e)
         end
-        rethrow(e)
+        copy_eigenvalues!(results, ws)
+        check_zero_eigenvalues(ws.solver_ws.schurws, zero_threshold)
     end
-    copy_eigenvalues!(results, ws)
-    check_zero_eigenvalues(ws.solver_ws.schurws, zero_threshold)
 
     # back to the order of ids.backward: the state variable in position i of the pencil is
     # back[bp[i]], and the purely forward variables follow the variables that are both in the
@@ -383,6 +395,14 @@ Base.@kwdef struct CyclicReductionOptions
     tol::Float64   = 1e-8
 end
 
+"""
+    DEFLATION[]
+
+The default of `GeneralizedSchurOptions.deflation`: `true`, unless the environment variable `LRE_DEFLATION` is `0` when the
+package is loaded.
+"""
+const DEFLATION = Ref(true)
+
 Base.@kwdef struct GeneralizedSchurOptions
     # Near unit roots are considered stable roots
     criterium::Float64 = 1.0 + 1e-6
@@ -390,6 +410,10 @@ Base.@kwdef struct GeneralizedSchurOptions
     # abs(beta) <= zero_threshold is close to 0/0: QZZeroEigenvalueException (MATLAB Dynare's
     # qz_zero_threshold, default 1e-6); a negative value disables the test
     zero_threshold::Float64 = 1e-6
+    # take the rows of the pencil that involve a single variable out before the Schur decomposition (deflation.jl):
+    # the same solution to rounding, faster. `false`: always the whole pencil, for a caller that reads the Schur
+    # vectors in the workspace. The default is DEFLATION[]
+    deflation::Bool = DEFLATION[]
 end
 
 Base.@kwdef struct LinearRationalExpectationsOptions

@@ -7,5 +7,6 @@ const LRE = LinearRationalExpectations
 include("linear_rational_expectations_test.jl")
 include("qz_zero_test.jl")
 include("matlab_pencil_test.jl")
+include("deflation_test.jl")
 include("extended_lyapunov_test.jl")
 include("variance_test.jl")

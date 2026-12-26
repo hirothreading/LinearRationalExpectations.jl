@@ -6,6 +6,8 @@ export LinearRationalExpectationsWs,
     LinearRationalExpectationsOptions, CyclicReductionOptions,
     GeneralizedSchurOptions, QZZeroEigenvalueException
 
+__init__() = (DEFLATION[] = get(ENV, "LRE_DEFLATION", "1") != "0"; nothing)
+
 include("extended_lyapunov.jl")
 export LyapdWs, extended_lyapd!, extended_lyapd_core!, is_stationary, lyapunov_symm!,
     unit_root_schur_vectors
