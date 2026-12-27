@@ -368,7 +368,7 @@ function LinearRationalExpectationsWs(solver_ws::Union{LinearGsSolverWs, LinearC
     jacobian_current = Matrix{Float64}(undef, n_end, n_curr)
 
     b10 = Matrix{Float64}(undef, n_stat,n_stat)
-    b11 = Matrix{Float64}(undef, n_stat, n_end - n_stat)
+    b11 = zeros(n_stat, n_end - n_stat)
     linsolve_static_ws = LUWs(n_stat)
     AGplusB = Matrix{Float64}(undef, n_end, n_end)
     AGplusB_linsolve_ws = LUWs(n_end)
@@ -487,7 +487,8 @@ function add_static!(results::LinearRationalExpectationsResults,
         # B_s,s
         # fill!(ws.b10, 0.0)
         ws.b10 .= jacobian[stat_r, ids.current_in_static_jacobian]
-        # B_s,d
+        # B_s,d (zero for a dynamic variable that doesn't appear at the current period)
+        fill!(ws.b11, 0.0)
         ws.b11[:, ids.current_in_dynamic] .= jacobian[stat_r, ids.current_in_dynamic_jacobian]
         # A_s
         ws.A_s .= jacobian[stat_r, n_backward(ids) + n_current(ids) .+ (1:n_forward(ids))]
